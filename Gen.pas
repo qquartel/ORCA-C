@@ -6903,6 +6903,106 @@ procedure GenTree {op: icptr};
    end; {GenMov}
 
 
+   procedure GenMpl (op: icptr);
+
+   { Multiply a long by a small constant with two set bits.      }
+   { Signed and unsigned products have the same low 32 bits.     }
+
+   var
+      val: integer;
+
+
+      procedure ShiftLeft;
+
+      { Shift X:A left one bit, carrying from A into X. }
+
+      begin {ShiftLeft}
+      GenImplied(m_asl_a);
+      GenImplied(m_tay);
+      GenImplied(m_txa);
+      GenImplied(m_rol_a);
+      GenImplied(m_tax);
+      GenImplied(m_tya);
+      end; {ShiftLeft}
+
+
+      procedure ScaleWord (factor: integer);
+
+      { Multiply a zero-extended word by the odd part first.    }
+      { Keep the original word and the high half in direct page. }
+
+      var
+         lab: integer;
+         twice: boolean;
+
+      begin {ScaleWord}
+      twice := not odd(factor);
+      if twice then
+         factor := factor >> 1;
+      GenTree(op^.left^.left);
+      GenNative(m_sta_dir, direct, dworkLoc, nil, 0);
+      GenNative(m_stz_dir, direct, dworkLoc+2, nil, 0);
+      while factor > 1 do begin
+         GenImplied(m_asl_a);
+         GenNative(m_rol_dir, direct, dworkLoc+2, nil, 0);
+         factor := factor >> 1;
+         end; {while}
+      GenImplied(m_clc);
+      GenNative(m_adc_dir, direct, dworkLoc, nil, 0);
+      lab := GenLabel;
+      GenNative(m_bcc, relative, lab, nil, 0);
+      GenNative(m_inc_dir, direct, dworkLoc+2, nil, 0);
+      GenLab(lab);
+      if twice then begin
+         GenImplied(m_asl_a);
+         GenNative(m_rol_dir, direct, dworkLoc+2, nil, 0);
+         end; {if}
+      GenNative(m_pei_dir, direct, dworkLoc+2, nil, 0);
+      GenImplied(m_pha);
+      gLong.where := onStack;
+      end; {ScaleWord}
+
+
+   begin {GenMpl}
+   val := 0;
+   if op^.right^.opcode = pc_ldc then
+      if (op^.right^.lval >= 3) and (op^.right^.lval <= 10) then
+         val := ord(op^.right^.lval);
+   if rangeCheck or not (val in [3,5,6,9,10]) then
+      GenBinLong(op)
+   else if (dworkLoc <> 0) and (op^.left^.opcode = pc_cnv)
+      and (op^.left^.q in [$34,$35]) then {unsigned word to long}
+      ScaleWord(val)
+   else begin
+      gLong.preference := A_X;
+      GenTree(op^.left);
+      if gLong.where = onStack then begin
+         GenImplied(m_pla);
+         GenImplied(m_plx);
+         end; {if}
+      if not odd(val) then begin
+         ShiftLeft;
+         val := val >> 1;
+         end; {if}
+      {Save the lower power of two. Both registers remain live.}
+      GenLab(GenLabel);
+      GenImplied(m_phx);
+      GenImplied(m_pha);
+      while val > 1 do begin
+         ShiftLeft;
+         val := val >> 1;
+         end; {while}
+      GenImplied(m_clc);
+      GenNative(m_adc_s, direct, 1, nil, 0);
+      GenNative(m_sta_s, direct, 1, nil, 0);
+      GenImplied(m_txa);
+      GenNative(m_adc_s, direct, 3, nil, 0);
+      GenNative(m_sta_s, direct, 3, nil, 0);
+      gLong.where := onStack;
+      end; {else}
+   end; {GenMpl}
+
+
    procedure GenMpi (op: icptr);
 
    { Generate code for a pc_mpi or pc_umi			}
@@ -7815,8 +7915,9 @@ case op^.opcode of
    pc_adq,pc_sbq: GenAdqSbq(op);
    pc_adr,pc_dvr,pc_mpr,pc_sbr: GenRealBinOp(op);
    pc_and,pc_bnd,pc_bor,pc_bxr,pc_ior: GenLogic(op);
-   pc_blr,pc_blx,pc_bal,pc_dvl,pc_mdl,pc_mpl,pc_sll,pc_slr,pc_udl,pc_ulm,
-      pc_uml,pc_vsr: GenBinLong(op);
+   pc_blr,pc_blx,pc_bal,pc_dvl,pc_mdl,pc_sll,pc_slr,pc_udl,pc_ulm,
+      pc_vsr: GenBinLong(op);
+   pc_mpl,pc_uml: GenMpl(op);
    pc_bqr,pc_bqx,pc_baq,pc_mpq,pc_umq,pc_dvq,pc_udq,pc_mdq,pc_uqm,pc_slq,
       pc_sqr,pc_wsr: GenBinQuad(op);
    pc_bnl,pc_ngl: GenUnaryLong(op);

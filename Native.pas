@@ -976,7 +976,7 @@ case p_opcode of
       goto 3;
       end;
 
-   m_dec_dir,m_inc_dir,m_tsb_dir: begin
+   m_dec_dir,m_inc_dir,m_rol_dir,m_tsb_dir: begin
       if aRegister.condition = regLocal then
          if aRegister.value = p_operand then
             aRegister.condition := regUnknown;
